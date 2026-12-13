@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SitRightAI</title>
+<style>
+  :root { --ink: #1d4ed8; --paper: #fbf6e8; --paper2: #f1e9d0; --line: 2.5px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper); color: var(--ink); min-height: 100vh;
+    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    display: flex; justify-content: center; padding: 20px 18px 36px;
+  }
+  main { width: 100%; max-width: 400px; }
+  small { opacity: .7; }
+
+  /* ---------- đầu trang ---------- */
+  .kicker { font-size: .72rem; letter-spacing: .08em; opacity: .75; margin-bottom: 6px; }
+  .title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  h1 { margin: 0; font-size: 2.6rem; line-height: 1; font-weight: 900; letter-spacing: -.02em; }
+  .tagline { margin: 10px 0 0; font-size: .88rem; line-height: 1.45; opacity: .85; }
+  .badge { width: 96px; height: 96px; flex: none; }
+  .badge svg { width: 100%; height: 100%; }
+  .badge text { font-size: 8.4px; letter-spacing: .07em; fill: var(--ink); font-weight: 600; }
+
+  /* ---------- các bước ---------- */
+  .step { margin-top: 6px; }
+  .step-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .num {
+    width: 38px; height: 38px; border: var(--line) solid var(--ink); border-radius: 50%;
+    display: grid; place-items: center; font-weight: 800; font-size: 1.25rem; flex: none;
+  }
+  .step-title { font-weight: 800; font-size: 1.1rem; line-height: 1.1; }
+  .step-title small { display: block; font-weight: 500; font-size: .78rem; margin-top: 2px; }
+  .arrow { display: block; width: 110px; height: 36px; margin: 6px 0 6px 28px; }
+  .arrow path { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .arrow .dash { stroke-dasharray: 5 6; }
+
+  button {
+    font: inherit; color: var(--ink); background: transparent; cursor: pointer;
+    border: var(--line) solid var(--ink); border-radius: 999px; font-weight: 800;
+    padding: 12px 26px; touch-action: manipulation;
+  }
+  button:active { background: var(--ink); color: var(--paper); }
+  button:disabled { opacity: .5; }
+  #status { min-height: 1.2em; margin-top: 8px; font-size: .85rem; opacity: .85; }
+
+  /* ---------- khung camera ---------- */
+  .stage-wrap { position: relative; }
+  #stage {
+    width: 100%; aspect-ratio: 1 / 1; background: var(--paper2);
+    border: var(--line) solid var(--ink); border-radius: 22px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #stage canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .placeholder { text-align: center; font-size: .85rem; opacity: .75; }
+  .placeholder svg { width: 64px; height: 64px; display: block; margin: 0 auto 6px; }
+  .sparkle { position: absolute; top: -14px; right: 14px; width: 40px; height: 28px; }
+  .sparkle path { stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+
+  /* ---------- thẻ kết quả ---------- */
+  #card {
+    border: var(--line) solid var(--ink); border-radius: 46px 62px 44px 58px / 52px 44px 60px 46px;
+    padding: 20px 18px; text-align: center; background: transparent; color: var(--ink);
+    transition: background .25s, color .25s;
+  }
+  #card[data-state="bad"], #card[data-state="sleep"] { background: var(--ink); color: var(--paper); }
+  #card[data-state="unsure"], #card[data-state="idle"] { border-style: dashed; }
+  #cardIcon svg { width: 76px; height: 76px; display: block; margin: 0 auto 6px; }
+  #verdict { font-size: 1.45rem; font-weight: 800; line-height: 1.2; min-height: 1.2em; }
+  #verdictSub { font-size: .8rem; letter-spacing: .05em; margin-top: 4px; opacity: .78; min-height: 1em; }
+
+  #alert {
+    display: none; margin-top: 12px; padding: 10px 14px; text-align: center; font-weight: 800;
+    border: var(--line) solid var(--ink); border-radius: 16px; background: var(--paper);
+  }
+
+  #bars { margin-top: 14px; }
+  .row { margin: 12px 0; }
+  .label { display: flex; justify-content: space-between; font-size: .88rem; font-weight: 600; margin-bottom: 3px; }
+  .bar { position: relative; height: 10px; }
+  .bar::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dashed var(--ink); opacity: .35; }
+  .fill { position: relative; height: 6px; margin-top: 2px; width: 0; border-radius: 999px; background: var(--ink); transition: width .15s; }
+
+  #wrongBtn { display: none; margin-top: 8px; font-size: .9rem; padding: 10px 20px; }
+  #wrongNote { display: none; margin-top: 6px; font-size: .75rem; line-height: 1.4; opacity: .7; }
+
+  /* ---------- dải dưới ---------- */
+  .strip { margin-top: 26px; border-top: 2px dashed var(--ink); padding-top: 12px; }
+  .strip-title { font-weight: 800; font-size: .95rem; }
+  .strip-title small { font-weight: 500; margin-left: 6px; font-size: .75rem; }
+  .legend { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 12px; }
+  .legend div { text-align: center; padding: 0 4px; font-size: .78rem; font-weight: 700; }
+  .legend div + div { border-left: 2px dashed var(--ink); }
+  .legend svg { width: 44px; height: 44px; display: block; margin: 0 auto 4px; }
+  .legend small { display: block; font-weight: 500; font-size: .7rem; }
+  .hint { margin-top: 16px; font-size: .82rem; line-height: 1.45; opacity: .8; }
+
+  svg.ico { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="kicker">3 steps to sit right &nbsp;/&nbsp; 3 bước ngồi đúng</div>
+    <div class="title-row">
+      <h1>SitRightAI</h1>
+      <div class="badge" id="badge"></div>
+    </div>
+    <p class="tagline">Hệ thống nhận diện tư thế ngồi và cảnh báo ngủ gật theo thời gian thực cho học sinh, sinh viên</p>
+  </header>
+
+  <section class="step">
+    <div class="step-head">
+      <span class="num">1</span>
+      <div class="step-title">Bắt đầu<small>start</small></div>
+    </div>
+    <button id="startBtn">Bật camera</button>
+    <div id="status"></div>
+  </section>
+
+  <svg class="arrow" viewBox="0 0 110 36" aria-hidden="true">
+    <path class="dash" d="M4 4 Q50 40 98 26"/><path d="M90 18 L100 26 L89 32"/>
+  </svg>
+
+  <section class="step">
+    <div class="step-head">
+      <span class="num">2</span>
+      <div class="step-title">Ngồi thử<small>try it</small></div>
+    </div>
+    <div class="stage-wrap">
+      <svg class="sparkle" viewBox="0 0 40 28" aria-hidden="true">
+        <path d="M6 24 L12 12"/><path d="M18 22 L20 6"/><path d="M30 24 L36 12"/>
+      </svg>
+      <div id="stage">
+        <div class="placeholder" id="placeholder"></div>
+      </div>
+    </div>
+  </section>
+
+  <svg class="arrow" viewBox="0 0 110 36" aria-hidden="true">
+    <path class="dash" d="M4 4 Q50 40 98 26"/><path d="M90 18 L100 26 L89 32"/>
+  </svg>
+
+  <section class="step">
+    <div class="step-head">
+      <span class="num">3</span>
+      <div class="step-title">Xem kết quả<small>result</small></div>
+    </div>
+    <div id="card" data-state="idle" aria-live="polite">
+      <div id="cardIcon"></div>
+      <div id="verdict">Bấm Bật camera để thử</div>
+      <div id="verdictSub">press start</div>
+    </div>
+    <div id="alert"></div>
+    <div id="bars"></div>
+    <button id="wrongBtn">AI sai rồi!</button>
+    <div id="wrongNote">Bấm khi thấy AI nhận sai, ảnh sẽ được lưu về máy này (không gửi đi đâu). Chỉ dùng khi người trong ảnh đồng ý.</div>
+  </section>
+
+  <section class="strip">
+    <div class="strip-title">Thói quen nhỏ, thay đổi lớn.<small>small habit, big change.</small></div>
+    <div class="legend">
+      <div data-icon="good">ngồi đúng<small>sit right</small></div>
+      <div data-icon="bad">gù lưng<small>slouching</small></div>
+      <div data-icon="sleep">ngủ gật<small>dozing off</small></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+/* ============ CHỈNH Ở ĐÂY ============ */
+// Link model sau khi bấm "Upload my model" trong Teachable Machine (có dấu / ở cuối).
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/4qiFuVZV2/";
+// "image" nếu là Image Project, "pose" nếu là Pose Project.
+const MODEL_TYPE = "pose";
+// true = camera trước (selfie), false = camera sau.
+const FRONT_CAMERA = true;
+// Dưới ngưỡng này AI sẽ báo "Không chắc" (0.6 = 60%).
+const CONFIDENCE_THRESHOLD = 0.6;
+// Số khung hình dùng để làm mượt kết quả.
+const SMOOTH_FRAMES = 5;
+// Cảnh báo khi ngủ gật / ngồi sai liên tục quá số giây này.
+const SLEEP_ALERT_SECONDS = 3;
+const BAD_ALERT_SECONDS = 5;
+// Từ khóa (không dấu, chữ thường) để nhận biết class theo tên. Sửa nếu tên class của nhóm khác.
+const CLASS_KEYWORDS = {
+  sleep: ["ngu", "sleep", "drowsy"],
+  bad:   ["sai", "bad", "gu lung", "lech", "slouch", "hunch", "incorrect"],
+  good:  ["dung", "good", "correct", "gud"]
+};
+/* ===================================== */
+
+/* ---------- icon nét vẽ ---------- */
+const ICON_PATHS = {
+  good: '<circle cx="30" cy="13" r="6"/><path d="M30 20 V41 H46 V56"/><path d="M30 27 L42 34"/><path d="M40 32 H60 M58 32 V56"/><path d="M22 26 V48 M22 41 H31"/>',
+  bad: '<circle cx="42" cy="16" r="6"/><path d="M37 21 Q20 30 28 43 H46 V56"/><path d="M34 31 L46 38"/><path d="M44 37 H60 M58 37 V56"/><path d="M18 28 V48 M18 43 H28"/>',
+  sleep: '<path d="M6 42 H58 M10 42 V58 M54 42 V58"/><circle cx="28" cy="34" r="7"/><path d="M18 42 Q26 30 36 40"/><path d="M42 10 h9 l-9 10 h9"/><path d="M54 2 h6 l-6 7 h6"/>',
+  unsure: '<path d="M24 24 Q24 12 33 12 Q43 12 43 22 Q43 29 33 33 V38"/><circle cx="33" cy="49" r="1.8" fill="currentColor"/>',
+  idle: '<rect x="8" y="20" width="48" height="32" rx="6"/><circle cx="32" cy="36" r="9"/><path d="M22 20 L26 13 H38 L42 20"/>'
+};
+ICON_PATHS.other = ICON_PATHS.idle;
+function icon(type) {
+  return '<svg class="ico" viewBox="0 0 64 64" aria-hidden="true">' + (ICON_PATHS[type] || ICON_PATHS.idle) + '</svg>';
+}
+
+const STATE_TEXT = {
+  idle:   { sub: "press start" },
+  good:   { sub: "good posture" },
+  bad:    { sub: "bad posture" },
+  sleep:  { sub: "sleeping" },
+  unsure: { sub: "not sure" },
+  other:  { sub: "" }
+};
+
+document.getElementById("placeholder").innerHTML = icon("idle") + "camera";
+document.querySelectorAll(".legend [data-icon]").forEach(el => {
+  el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon));
+});
+document.getElementById("badge").innerHTML =
+  '<svg viewBox="0 0 96 96" aria-hidden="true">' +
+  '<defs><path id="circ" d="M48 48 m-37 0 a37 37 0 1 1 74 0 a37 37 0 1 1 -74 0"/></defs>' +
+  '<text><textPath href="#circ">keep it simple • ngồi đúng, sống khỏe • keep it simple • </textPath></text>' +
+  '<g class="ico" style="color:#1d4ed8;fill:none;stroke:#1d4ed8;stroke-width:3;stroke-linecap:round;stroke-linejoin:round" transform="translate(24 24) scale(.75)">' +
+  ICON_PATHS.good + '</g></svg>';
+setCard("idle", "Bấm Bật camera để thử");
+
+/* ---------- logic AI ---------- */
+const CAMERA_SIZE = 380;
+let model, webcam, labels = [], rows = [], history = [];
+let lastType = null, typeSince = 0;
+let lastFrameForReport = null;
+
+function setCard(state, text) {
+  const card = document.getElementById("card");
+  card.dataset.state = state;
+  document.getElementById("cardIcon").innerHTML = icon(state);
+  document.getElementById("verdict").textContent = text;
+  document.getElementById("verdictSub").textContent = (STATE_TEXT[state] || STATE_TEXT.other).sub;
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = resolve;
+    s.onerror = () => reject(new Error("Không tải được thư viện, kiểm tra mạng"));
+    document.head.appendChild(s);
+  });
+}
+
+function setStatus(msg) { document.getElementById("status").textContent = msg; }
+
+function stripAccents(s) {
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
+}
+function classType(name) {
+  const n = stripAccents(name);
+  for (const type of ["sleep", "bad", "good"]) {
+    if (CLASS_KEYWORDS[type].some(k => n.includes(k))) return type;
+  }
+  return "other";
+}
+
+async function init() {
+  const btn = document.getElementById("startBtn");
+  btn.disabled = true;
+  try {
+    setStatus("Đang tải thư viện...");
+    await loadScript("https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js");
+    await loadScript(MODEL_TYPE === "pose"
+      ? "https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"
+      : "https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js");
+
+    setStatus("Đang tải model...");
+    const lib = MODEL_TYPE === "pose" ? tmPose : tmImage;
+    model = await lib.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+    labels = model.getClassLabels();
+
+    setStatus("Đang mở camera...");
+    webcam = new lib.Webcam(CAMERA_SIZE, CAMERA_SIZE, FRONT_CAMERA);
+    await webcam.setup({ facingMode: FRONT_CAMERA ? "user" : "environment" });
+    await webcam.play();
+    const stage = document.getElementById("stage");
+    stage.innerHTML = "";
+    stage.appendChild(webcam.canvas);
+
+    buildBars();
+    setStatus("Camera đã bật");
+    btn.style.display = "none";
+    document.getElementById("wrongBtn").style.display = "inline-block";
+    document.getElementById("wrongNote").style.display = "block";
+    window.requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    setStatus("Lỗi: " + e.message + ". Kiểm tra link model, quyền camera và dùng link HTTPS.");
+    btn.disabled = false;
+  }
+}
+
+function buildBars() {
+  const box = document.getElementById("bars");
+  box.innerHTML = "";
+  rows = labels.map(name => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = '<div class="label"><span class="n"></span><span class="p"></span></div>' +
+                    '<div class="bar"><div class="fill"></div></div>';
+    row.querySelector(".n").textContent = name;
+    box.appendChild(row);
+    return { pct: row.querySelector(".p"), fill: row.querySelector(".fill") };
+  });
+}
+
+async function loop() {
+  webcam.update();
+  await predict();
+  window.requestAnimationFrame(loop);
+}
+
+async function predict() {
+  let prediction;
+  if (MODEL_TYPE === "pose") {
+    const { posenetOutput } = await model.estimatePose(webcam.canvas);
+    prediction = await model.predict(posenetOutput);
+  } else {
+    prediction = await model.predict(webcam.canvas);
+  }
+
+  // Làm mượt: trung bình vài khung hình gần nhất
+  history.push(prediction.map(p => p.probability));
+  if (history.length > SMOOTH_FRAMES) history.shift();
+  const avg = labels.map((_, i) => history.reduce((s, h) => s + h[i], 0) / history.length);
+
+  let best = 0;
+  avg.forEach((v, i) => { if (v > avg[best]) best = i; });
+  const sure = avg[best] >= CONFIDENCE_THRESHOLD;
+  const type = sure ? classType(labels[best]) : "unsure";
+
+  avg.forEach((v, i) => {
+    const pct = Math.round(v * 100);
+    rows[i].pct.textContent = pct + "%";
+    rows[i].fill.style.width = pct + "%";
+  });
+
+  setCard(type, sure ? labels[best] : "Không chắc, AI chưa nhận ra");
+  updateAlert(type);
+  lastFrameForReport = { label: sure ? labels[best] : "khong-chac", percent: Math.round(avg[best] * 100) };
+}
+
+function updateAlert(type) {
+  const now = Date.now();
+  if (type !== lastType) { lastType = type; typeSince = now; }
+  const seconds = (now - typeSince) / 1000;
+  const box = document.getElementById("alert");
+  let msg = "";
+  if (type === "sleep" && seconds >= SLEEP_ALERT_SECONDS) msg = "Dậy nào! Bạn đang ngủ gật";
+  else if (type === "bad" && seconds >= BAD_ALERT_SECONDS) msg = "Ngồi thẳng lưng lên nào!";
+  if (msg) {
+    box.textContent = msg; box.style.display = "block";
+    if (navigator.vibrate) navigator.vibrate(200);
+  } else {
+    box.style.display = "none";
+  }
+}
+
+function reportWrong() {
+  if (!webcam || !lastFrameForReport) return;
+  const safe = stripAccents(lastFrameForReport.label).replace(/[^a-z0-9]+/g, "-");
+  const a = document.createElement("a");
+  a.href = webcam.canvas.toDataURL("image/png");
+  a.download = "ai-sai_" + safe + "_" + lastFrameForReport.percent + "pct_" + Date.now() + ".png";
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+document.getElementById("startBtn").addEventListener("click", init);
+document.getElementById("wrongBtn").addEventListener("click", reportWrong);
+</script>
+</body>
+</html>
