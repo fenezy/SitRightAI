@@ -45,6 +45,9 @@
   }
   button:active { background: var(--ink); color: var(--paper); }
   button:disabled { opacity: .5; cursor: not-allowed; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button.btn-icon { display: inline-flex; align-items: center; gap: 7px; padding: 12px 18px; }
+  button.btn-icon svg { width: 18px; height: 18px; flex: none; }
   #status { min-height: 1.2em; margin-top: 8px; font-size: .85rem; opacity: .85; }
 
   /* ---------- khung camera ---------- */
@@ -87,8 +90,6 @@
   .bar::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dashed var(--ink); opacity: .35; }
   .fill { position: relative; height: 6px; margin-top: 2px; width: 0; border-radius: 999px; background: var(--ink); transition: width .15s; }
 
-  #wrongBtn { display: none; margin-top: 8px; font-size: .9rem; padding: 10px 20px; }
-  #wrongNote { display: none; margin-top: 6px; font-size: .75rem; line-height: 1.4; opacity: .7; }
 
   /* ---------- dải dưới ---------- */
   .strip { margin-top: 26px; border-top: 2px dashed var(--ink); padding-top: 12px; }
@@ -119,7 +120,18 @@
       <span class="num">1</span>
       <div class="step-title">Bắt đầu<small>start</small></div>
     </div>
-    <button id="startBtn">Bật camera</button>
+    <div class="controls">
+      <button id="startBtn" type="button">Bật camera</button>
+      <button id="flipBtn" type="button" class="btn-icon" aria-label="Đổi camera trước / sau">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/>
+          <path d="M4 3v5h5"/>
+          <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/>
+          <path d="M20 21v-5h-5"/>
+        </svg>
+        <span>Đổi camera</span>
+      </button>
+    </div>
     <div id="status"></div>
   </section>
 
@@ -158,8 +170,6 @@
     </div>
     <div id="alert"></div>
     <div id="bars"></div>
-    <button id="wrongBtn">AI sai rồi!</button>
-    <div id="wrongNote">Bấm khi thấy AI nhận sai, ảnh sẽ được lưu về máy này (không gửi đi đâu). Chỉ dùng khi người trong ảnh đồng ý.</div>
   </section>
 
   <section class="strip">
@@ -179,7 +189,7 @@
 const MODEL_URL = "https://teachablemachine.withgoogle.com/models/4qiFuVZV2/";
 // "image" nếu là Image Project, "pose" nếu là Pose Project.
 const MODEL_TYPE = "pose";
-// true = camera trước (selfie), false = camera sau.
+// Camera mặc định khi mở trang: true = camera trước (selfie, lật gương), false = camera sau.
 const FRONT_CAMERA = true;
 // Dưới ngưỡng này AI sẽ báo "Không chắc" (0.6 = 60%).
 const CONFIDENCE_THRESHOLD = 0.6;
@@ -255,9 +265,9 @@ const scriptPromises = new Map();
 let model = null, loadedModelKey = "", webcam = null;
 let labels = [], rows = [], history = [], lastPcts = [];
 let running = false, rafId = 0, loopHasError = false, runId = 0;
+let useFrontCamera = FRONT_CAMERA, switchingCamera = false;
 let lastType = null, typeSince = 0, unsureSince = 0, lastVibrate = 0;
 let lastCardKey = "", lastAlertMsg = "";
-let lastFrameForReport = null;
 let lastTickAt = 0;
 
 function setCard(state, text) {
@@ -330,8 +340,49 @@ function classType(name) {
   return "other";
 }
 
+function camLabel(front) {
+  return front ? "camera trước" : "camera sau";
+}
+
+function updateFlipLabel() {
+  const flipBtn = document.getElementById("flipBtn");
+  const mode = camLabel(useFrontCamera);
+  flipBtn.setAttribute("aria-label", "Đổi camera (đang chọn: " + mode + ")");
+  flipBtn.title = "Đang chọn: " + mode;
+}
+
+function errMsg(e) {
+  return e && e.message ? e.message : String(e);
+}
+
+function attachCanvas(canvas) {
+  const stage = document.getElementById("stage");
+  stage.innerHTML = "";
+  stage.appendChild(canvas);
+}
+
+async function openCamera(lib, front) {
+  const cam = new lib.Webcam(CAMERA_SIZE, CAMERA_SIZE, front);
+  try {
+    await cam.setup({ facingMode: front ? "user" : "environment" });
+    if (cam.webcam) {
+      cam.webcam.setAttribute("playsinline", "");
+      cam.webcam.setAttribute("autoplay", "");
+      cam.webcam.muted = true;
+    }
+    await cam.play();
+    return cam;
+  } catch (e) {
+    try { cam.stop(); } catch (_) {}
+    throw e;
+  }
+}
+
+updateFlipLabel();
+
 function stopCamera(resetStatus = true) {
   running = false;
+  switchingCamera = false;
   runId++;
   if (rafId) {
     window.cancelAnimationFrame(rafId);
@@ -347,7 +398,7 @@ function stopCamera(resetStatus = true) {
   typeSince = 0;
   unsureSince = 0;
   lastVibrate = 0;
-  lastFrameForReport = null;
+  lastTickAt = 0;
   loopHasError = false;
   const box = document.getElementById("alert");
   box.style.display = "none";
@@ -357,23 +408,26 @@ function stopCamera(resetStatus = true) {
   renderPlaceholder();
   document.getElementById("bars").innerHTML = "";
   rows = [];
-  document.getElementById("wrongBtn").style.display = "none";
-  document.getElementById("wrongNote").style.display = "none";
   setCard("idle", "Bấm Bật camera để thử");
 
   const btn = document.getElementById("startBtn");
   btn.textContent = "Bật camera";
   btn.disabled = false;
+  document.getElementById("flipBtn").disabled = false;
+  updateFlipLabel();
   if (resetStatus) setStatus("Camera đã tắt");
 }
 
 async function init() {
+  if (switchingCamera) return;
   if (running) {
     stopCamera(true);
     return;
   }
   const btn = document.getElementById("startBtn");
+  const flipBtn = document.getElementById("flipBtn");
   btn.disabled = true;
+  flipBtn.disabled = true;
   const myRun = ++runId;
   history = [];
   lastPcts = [];
@@ -381,8 +435,8 @@ async function init() {
   typeSince = 0;
   unsureSince = 0;
   lastVibrate = 0;
+  lastTickAt = 0;
   lastAlertMsg = "";
-  lastFrameForReport = null;
   loopHasError = false;
 
   try {
@@ -395,14 +449,17 @@ async function init() {
 
     setStatus("Đang tải thư viện...");
     await loadScript("https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js");
+    if (myRun !== runId) return;
     await loadScript(MODEL_TYPE === "pose"
       ? "https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"
       : "https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js");
+    if (myRun !== runId) return;
 
     const lib = MODEL_TYPE === "pose" ? tmPose : tmImage;
     if (!model || loadedModelKey !== modelKey) {
       setStatus("Đang tải model...");
       const loaded = await lib.load(modelUrl + "model.json", modelUrl + "metadata.json");
+      if (myRun !== runId) return;
       const cls = loaded.getClassLabels();
       if (!cls || !cls.length) throw new Error("Model không có nhãn phân loại");
       model = loaded;
@@ -410,38 +467,115 @@ async function init() {
       loadedModelKey = modelKey;
     }
 
-    setStatus("Đang mở camera...");
-    webcam = new lib.Webcam(CAMERA_SIZE, CAMERA_SIZE, FRONT_CAMERA);
-    await webcam.setup({ facingMode: FRONT_CAMERA ? "user" : "environment" });
-    if (webcam.webcam) {
-      webcam.webcam.setAttribute("playsinline", "");
-      webcam.webcam.setAttribute("autoplay", "");
-      webcam.webcam.muted = true;
+    setStatus("Đang mở " + camLabel(useFrontCamera) + "...");
+    const cam = await openCamera(lib, useFrontCamera);
+    if (myRun !== runId) {
+      try { cam.stop(); } catch (_) {}
+      return;
     }
-    await webcam.play();
-
-    const stage = document.getElementById("stage");
-    stage.innerHTML = "";
-    stage.appendChild(webcam.canvas);
+    webcam = cam;
+    attachCanvas(webcam.canvas);
 
     buildBars();
-    setStatus("Camera đã bật");
+    updateFlipLabel();
+    setStatus("Đã bật " + camLabel(useFrontCamera));
     btn.textContent = "Tắt camera";
     btn.disabled = false;
-    document.getElementById("wrongBtn").style.display = "inline-block";
-    document.getElementById("wrongNote").style.display = "block";
+    flipBtn.disabled = false;
     running = true;
     rafId = window.requestAnimationFrame(() => loop(myRun));
   } catch (e) {
     console.error(e);
+    if (myRun !== runId) return;
     if (webcam) {
       try { webcam.stop(); } catch (_) {}
       webcam = null;
     }
     renderPlaceholder();
-    setStatus("Lỗi: " + (e && e.message ? e.message : e) + ". Kiểm tra link model, quyền camera và dùng link HTTPS.");
+    setStatus("Lỗi: " + errMsg(e) + ". Kiểm tra link model, quyền camera và dùng link HTTPS.");
     btn.textContent = "Bật camera";
     btn.disabled = false;
+    flipBtn.disabled = false;
+  }
+}
+
+async function flipCamera() {
+  if (switchingCamera) return;
+  const startBtn = document.getElementById("startBtn");
+  const flipBtn = document.getElementById("flipBtn");
+
+  if (!running) {
+    if (startBtn.disabled) return;
+    useFrontCamera = !useFrontCamera;
+    updateFlipLabel();
+    setStatus("Đã chọn " + camLabel(useFrontCamera));
+    return;
+  }
+
+  switchingCamera = true;
+  startBtn.disabled = true;
+  flipBtn.disabled = true;
+
+  const prevFront = useFrontCamera;
+  const nextFront = !useFrontCamera;
+  running = false;
+  const myRun = ++runId;
+  if (rafId) {
+    window.cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  if (webcam) {
+    try { webcam.stop(); } catch (_) {}
+    webcam = null;
+  }
+  resetTracking();
+  lastTickAt = 0;
+  loopHasError = false;
+  setStatus("Đang chuyển sang " + camLabel(nextFront) + "...");
+
+  const lib = MODEL_TYPE === "pose" ? tmPose : tmImage;
+  try {
+    const nextCam = await openCamera(lib, nextFront);
+    if (myRun !== runId) {
+      try { nextCam.stop(); } catch (_) {}
+      return;
+    }
+    useFrontCamera = nextFront;
+    webcam = nextCam;
+    attachCanvas(webcam.canvas);
+    updateFlipLabel();
+    setStatus("Đã bật " + camLabel(useFrontCamera));
+    running = true;
+    rafId = window.requestAnimationFrame(() => loop(myRun));
+  } catch (e) {
+    console.error("Switch camera error:", e);
+    if (myRun !== runId) return;
+    useFrontCamera = prevFront;
+    try {
+      const fallbackCam = await openCamera(lib, prevFront);
+      if (myRun !== runId) {
+        try { fallbackCam.stop(); } catch (_) {}
+        return;
+      }
+      webcam = fallbackCam;
+      attachCanvas(webcam.canvas);
+      updateFlipLabel();
+      setStatus("Không đổi được camera, đã giữ lại " + camLabel(prevFront) + ".");
+      running = true;
+      rafId = window.requestAnimationFrame(() => loop(myRun));
+    } catch (reopenErr) {
+      console.error("Reopen camera error:", reopenErr);
+      if (myRun !== runId) return;
+      stopCamera(false);
+      setStatus("Lỗi đổi camera: " + errMsg(e) + ". Vui lòng bấm Bật camera lại.");
+      return;
+    }
+  } finally {
+    if (myRun === runId) {
+      switchingCamera = false;
+      startBtn.disabled = false;
+      flipBtn.disabled = false;
+    }
   }
 }
 
@@ -468,7 +602,7 @@ async function loop(id) {
       await predict(id);
       if (running && id === runId && loopHasError) {
         loopHasError = false;
-        setStatus("Camera đã bật");
+        setStatus("Đã bật " + camLabel(useFrontCamera));
       }
     }
   } catch (e) {
@@ -533,7 +667,6 @@ async function predict(id) {
 
   setCard(type, sure ? labels[best] : "Không chắc, AI chưa nhận ra");
   updateAlert(type);
-  lastFrameForReport = { label: sure ? labels[best] : "khong-chac", percent: Math.round(avg[best] * 100) };
 }
 
 function updateAlert(type) {
@@ -576,32 +709,8 @@ function updateAlert(type) {
   }
 }
 
-function triggerDownload(url, filename, shouldRevoke) {
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  if (shouldRevoke) setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function reportWrong() {
-  if (!webcam || !lastFrameForReport) return;
-  const safe = stripAccents(lastFrameForReport.label).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "khong-ro";
-  const filename = "ai-sai_" + safe + "_" + lastFrameForReport.percent + "pct_" + Date.now() + ".png";
-  if (webcam.canvas.toBlob) {
-    webcam.canvas.toBlob(blob => {
-      if (blob) triggerDownload(URL.createObjectURL(blob), filename, true);
-      else triggerDownload(webcam.canvas.toDataURL("image/png"), filename, false);
-    }, "image/png");
-  } else {
-    triggerDownload(webcam.canvas.toDataURL("image/png"), filename, false);
-  }
-}
-
 document.getElementById("startBtn").addEventListener("click", init);
-document.getElementById("wrongBtn").addEventListener("click", reportWrong);
+document.getElementById("flipBtn").addEventListener("click", flipCamera);
 </script>
 </body>
 </html>
